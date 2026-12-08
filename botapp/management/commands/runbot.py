@@ -1,13 +1,15 @@
 # botapp/management/commands/runbot.py
 import asyncio
 import json
+import logging
 import os
 import re
+from contextlib import suppress
 from datetime import timedelta
 from typing import Optional, Tuple, List
 
 from django.core.management.base import BaseCommand
-from django.db import close_old_connections
+from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
 
 from asgiref.sync import sync_to_async
@@ -18,7 +20,7 @@ from aiogram.types import LabeledPrice
 from aiogram.dispatcher.filters.state import State, StatesGroup
 from aiogram.dispatcher import FSMContext
 from aiogram.contrib.fsm_storage.memory import MemoryStorage
-from aiogram.utils.exceptions import BotBlocked, ChatNotFound, RetryAfter, UserDeactivated
+from aiogram.utils.exceptions import BotBlocked, ChatNotFound, RetryAfter, TelegramAPIError, UserDeactivated
 
 import config
 from botapp.models import User, Message, BlockedUser, SizeSearch, PaymentEvent
@@ -28,6 +30,9 @@ from baza import (
     glass_data5, glass_data6, glass_data7
 )
 from baza2 import glass_data9
+
+
+logger = logging.getLogger(__name__)
 
 
 # ================== ПОДПИСКА / STARS ==================
@@ -602,7 +607,7 @@ def build_bot():
             prices=prices,
         )
 
-    @dp.message_handler(commands=["subscribe"])
+    @dp.message_handler(commands=["subscribe"], state="*")
     async def subscribe_cmd(message: types.Message):
         if await reject_non_private(message, "❌ Подписка доступна только в личных сообщениях с ботом."):
             return
@@ -644,45 +649,52 @@ def build_bot():
             reply_markup=kb
         )
 
-    @dp.message_handler(lambda m: m.text == BTN_SUB)
+    @dp.message_handler(lambda m: m.text == BTN_SUB, state="*")
     async def subscribe_button(message: types.Message):
         if await reject_non_private(message, "❌ Подписка доступна только в личных сообщениях с ботом."):
             return
         await db_save_message(message.chat.id, BTN_SUB)
         await subscribe_cmd(message)
 
-    @dp.callback_query_handler(lambda q: q.data and q.data.startswith("buy:"))
+    @dp.callback_query_handler(lambda q: q.data and q.data.startswith("buy:"), state="*")
     async def buy_plan_callback(callback_query: types.CallbackQuery):
         if callback_query.message and callback_query.message.chat.type != "private":
-            try:
+            with suppress(TelegramAPIError, asyncio.TimeoutError):
                 await callback_query.answer("Оплата доступна только в личке с ботом.", show_alert=True)
-            except Exception:
-                pass
             return
 
         chat_id = callback_query.from_user.id
         plan = callback_query.data.split(":", 1)[1].strip()
 
         if plan not in ("30", "180", "360"):
-            try:
-                await callback_query.answer("Неверный тариф", show_alert=True)
-            except Exception:
-                pass
+            with suppress(TelegramAPIError, asyncio.TimeoutError):
+                await callback_query.answer(
+                    "Тариф недоступен. Откройте /subscribe, чтобы выбрать актуальный тариф.",
+                    show_alert=True,
+                )
             return
 
-        await db_log_payment_event(chat_id, "subscribe_plan_select", payload=f"plan={plan}")
-        await send_invoice_for_plan(chat_id, plan)
+        with suppress(TelegramAPIError, asyncio.TimeoutError):
+            await callback_query.answer()
 
         try:
-            await callback_query.answer()
-        except Exception:
-            pass
+            await db_log_payment_event(chat_id, "subscribe_plan_select", payload=f"plan={plan}")
+            await send_invoice_for_plan(chat_id, plan)
+        except (DatabaseError, TelegramAPIError, asyncio.TimeoutError) as error:
+            logger.warning(
+                "Could not send subscription invoice for plan %s (%s): %s",
+                plan,
+                type(error).__name__,
+                str(error).replace(tok, "[redacted]"),
+            )
+            with suppress(TelegramAPIError, asyncio.TimeoutError):
+                await bot.send_message(chat_id, "❌ Не удалось выставить счёт. Попробуйте ещё раз.")
 
-    @dp.pre_checkout_query_handler(lambda q: True)
+    @dp.pre_checkout_query_handler(state="*")
     async def pre_checkout(pre_checkout_query: types.PreCheckoutQuery):
         await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
 
-    @dp.message_handler(content_types=types.ContentType.SUCCESSFUL_PAYMENT)
+    @dp.message_handler(content_types=types.ContentType.SUCCESSFUL_PAYMENT, state="*")
     async def successful_payment(message: types.Message):
         if await reject_non_private(message, "❌ Оплата обрабатывается только в личных сообщениях."):
             return
