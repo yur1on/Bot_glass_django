@@ -787,6 +787,10 @@ glass_data9 = [
 
     {"model": "Poco F7/Xiaomi 15t/xiaomi 15t pro \nточные размеры 160.8 x 75,6", "height": 160.5, "width": 75.5, "photo_path": "photos/poco f7.png"},
 
+
+    {"model": "Poco F7/Xiaomi 15t/xiaomi 15t pro \nточные размеры 160.8 x 75,6", "height": 160.5, "width": 75.5, "photo_path": "photos/poco f7.png"},
+
+
     {"model": "Samsung S26 Plus \nточные размеры 156 x 73.4", "height": 156, "width": 73.5},
 
     {"model": "Honor X9d \nточные размеры 159.8 x 74", "height": 160, "width": 74},
