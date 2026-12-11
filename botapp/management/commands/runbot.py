@@ -1313,4 +1313,8 @@ class Command(BaseCommand):
         close_old_connections()
         bot, dp = build_bot()
         self.stdout.write(self.style.SUCCESS("🚀 Bot starting (Django + aiogram)..."))
-        executor.start_polling(dp, skip_updates=False)
+        executor.start_polling(
+            dp,
+            skip_updates=False,
+            allowed_updates=["message", "callback_query", "pre_checkout_query"],
+        )
